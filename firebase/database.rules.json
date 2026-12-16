@@ -1,0 +1,63 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "users": {
+      "$uid": {
+        "devices": {
+          "$device": {
+            ".read": "auth != null && auth.uid === $uid",
+            "telemetry": {
+              ".write": false
+            },
+            "samples": {
+              ".write": false,
+              ".indexOn": [
+                "measuredAt"
+              ]
+            },
+            "events": {
+              ".write": false,
+              ".indexOn": [
+                "timestamp"
+              ]
+            },
+            "records": {
+              ".indexOn": [
+                "createdAt"
+              ],
+              "$record": {
+                ".write": "auth != null && auth.uid === $uid && !data.exists() && newData.exists()",
+                ".validate": "newData.hasChildren(['sensorId','distanceCm','angle','measuredAt','receivedAt','createdAt','source'])",
+                "sensorId": {
+                  ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 64"
+                },
+                "distanceCm": {
+                  ".validate": "newData.isNumber() && (newData.val() === -1 || (newData.val() >= 2 && newData.val() <= 400))"
+                },
+                "angle": {
+                  ".validate": "newData.isNumber() && newData.val() >= 15 && newData.val() <= 165"
+                },
+                "measuredAt": {
+                  ".validate": "newData.isNumber() && newData.val() > 0"
+                },
+                "receivedAt": {
+                  ".validate": "newData.isNumber() && newData.val() >= newData.parent().child('measuredAt').val()"
+                },
+                "createdAt": {
+                  ".validate": "newData.isNumber() && newData.val() >= now - 10000 && newData.val() <= now + 1000"
+                },
+                "source": {
+                  ".validate": "newData.val() === 'laboratory'"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

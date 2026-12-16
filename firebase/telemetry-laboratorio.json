@@ -1,0 +1,14 @@
+{
+  "source": "laboratory",
+  "publisher": "console_lab",
+  "sensorId": "HCSR04_01",
+  "measuredAt": 1796774400000,
+  "receivedAt": 1796774400000,
+  "state": "ALARMA",
+  "distanceCm": 25,
+  "angle": 90,
+  "pir": true,
+  "armed": true,
+  "sounding": true,
+  "thresholdCm": 30
+}

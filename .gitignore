@@ -1,0 +1,15 @@
+.gradle/
+.kotlin/
+.idea/
+**/build/
+local.properties
+*.jks
+esp32/TorreWiFi/Config.h
+
+app/google-services.json
+esp32/TorreWiFi/Proyecto.h
+usb/proyecto.json
+esp32/build-*/
+*.apk
+*.keystore
+.env*
