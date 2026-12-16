@@ -15,6 +15,7 @@ import kotlin.math.abs
 class TowerRepository(context: Context) {
     // Usa el contexto de la aplicación para no mantener una pantalla destruida en memoria.
     private val appContext = context.applicationContext
+    val notifications = ProximityNotifications(appContext)
     // Guarda configuración de conexión y correo en el celular; no guarda aquí la contraseña.
     private val prefs = appContext.getSharedPreferences("connection", Context.MODE_PRIVATE)
     private val historyPrefs = appContext.getSharedPreferences("live_history", Context.MODE_PRIVATE)
@@ -202,6 +203,7 @@ class TowerRepository(context: Context) {
     private fun addEvent(type: String, distance: Int?, angle: Int, now: Long) {
         val event = TowerEvent(UUID.randomUUID().toString(), type, distance, angle, now)
         state = state.copy(events = (listOf(event) + state.events).take(100))
+        if (demo && event.isProximityAlarm()) notifications.post(event, "Simulación")
         phoneLink?.addEvent(event)
     }
 
@@ -309,6 +311,9 @@ class TowerRepository(context: Context) {
                         if (hasLive && reading != null && history.observe(reading, now())) {
                             historyPrefs.edit().putString(historyKey, history.encode()).apply()
                             state = state.copy(events = history.events)
+                            // Notificar la transición validada, nunca cada actualización del radar.
+                            val event = history.events.first()
+                            if (event.isProximityAlarm()) notifications.post(event, device)
                         }
                     }
                     var labSamples = emptyList<TowerEvent>()
@@ -414,6 +419,7 @@ class TowerRepository(context: Context) {
 
     // Retira escuchadores, cancela la espera de órdenes y elimina la sesión de Firebase.
     private fun detach() {
+        notifications.clear()
         commandGeneration++
         espSource = false; clockReady = false; sending = null; failed = null
         simulated = emptyList(); requests = emptyList(); replies = emptyMap()

@@ -26,6 +26,9 @@ class TowerViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = TowerRepository(application)
     private val mutableState = MutableStateFlow(TowerUiState())
     val uiState = mutableState.asStateFlow()
+    val notifications get() = repository.notifications
+    fun testNotification() = notifications.post(
+        TowerEvent("test", "PRUEBA", null, 0, System.currentTimeMillis()), "Prueba", test = true)
     init { repository.onChange = { refresh() }; refresh() }
 
     // StateFlow publica una instantánea inmutable y Compose actualiza las vistas.

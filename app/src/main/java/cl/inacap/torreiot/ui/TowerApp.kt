@@ -12,6 +12,14 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import android.os.Build
+import android.content.Intent
+import android.provider.Settings
+import cl.inacap.torreiot.data.ProximityNotifications
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -39,6 +47,18 @@ import java.util.Locale
 @Composable
 fun TowerApp(viewModel: TowerViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("alerts", 0) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        if (it) viewModel.notifications.retry()
+    }
+    LaunchedEffect(state.screen, state.demo) {
+        if (state.screen == "Principal" && !state.demo && Build.VERSION.SDK_INT >= 33 &&
+            !viewModel.notifications.enabled() && !prefs.getBoolean("asked", false)) {
+            prefs.edit().putBoolean("asked", true).apply()
+            permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     MaterialTheme(colorScheme = lightColorScheme(primary = TowerPrimary,
         onPrimary = Color.White, primaryContainer = TowerPale, onPrimaryContainer = TowerInk,
         secondary = TowerPrimary, secondaryContainer = TowerPale, onSecondaryContainer = TowerPrimary,
@@ -256,7 +276,41 @@ private fun History(events: List<TowerEvent>, live: Boolean = false) {
     }
 }
 
-// El borrador del umbral es estado local; su aplicación depende de la confirmación del equipo.
+@Composable
+private fun NotificationPanel(vm: TowerViewModel) {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(vm.notifications.enabled()) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        enabled = vm.notifications.enabled()
+        if (enabled) vm.notifications.retry()
+    }
+    LifecycleResumeEffect(Unit) {
+        enabled = vm.notifications.enabled()
+        onPauseOrDispose { }
+    }
+    Panel {
+        Text("Notificaciones del teléfono", fontWeight = FontWeight.Bold)
+        Text(if (enabled) "Un aviso por cada nueva alerta recibida. El sonido y la vibración dependen de Android."
+            else "Activa los avisos de proximidad para recibir alertas en este teléfono.",
+            style = MaterialTheme.typography.bodyMedium)
+        if (enabled) {
+            Action("Probar notificación") { if (!vm.testNotification()) enabled = false }
+        } else if (Build.VERSION.SDK_INT >= 33) {
+            Action("Permitir notificaciones") {
+                context.getSharedPreferences("alerts", 0).edit().putBoolean("asked", true).apply()
+                permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        TextButton(onClick = {
+            val settings = if (Build.VERSION.SDK_INT >= 26) {
+                Intent(if (enabled) Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS else Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, ProximityNotifications.CHANNEL)
+            } else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + context.packageName))
+            context.startActivity(settings)
+        }) { Text("Ajustes de Android") }
+    }
+}
 @Composable
 private fun OrderCard(order: TowerOrder, demo: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -318,6 +372,7 @@ private fun Controls(s: TowerUiState, vm: TowerViewModel) {
         if (busy || s.noReply) Text("La orden vence en 10 segundos si no llega una confirmación.",
             style = MaterialTheme.typography.bodySmall)
     }
+    NotificationPanel(vm)
     s.orders.firstOrNull()?.let { order ->
         Panel {
             Text("Última orden", style = MaterialTheme.typography.titleMedium)

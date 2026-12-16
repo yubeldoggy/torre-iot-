@@ -5,6 +5,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveHistoryTest {
+    @Test fun notificationOncePerAlarmIncludingMutedAndRestored() {
+        val history = LiveHistory()
+        val first = frame("ALERTA",1000)
+        assertTrue(history.observe(first,1000))
+        assertTrue(history.events.first().isProximityAlarm())
+        val restored = LiveHistory(history.encode())
+        assertFalse(restored.observe(frame("ALERTA",2000),2000))
+        assertTrue(restored.observe(frame("PRECAUCION",3000),3000))
+        assertFalse(restored.events.first().isProximityAlarm())
+        val muted = frame("ALERTA",4000).copy(state = first.state.copy(sounding = false))
+        assertTrue(restored.observe(muted,4000))
+        assertTrue(restored.events.first().isProximityAlarm())
+        assertFalse(restored.observe(frame("ALERTA",5000),5000))
+    }
     private fun frame(mode: String, t: Long, cm: Int? = 7) = LaboratoryReading(
         TowerState(mode = mode, distance = cm, angle = 76, sounding = mode == "ALERTA"),
         "HCSR04_01", t, t, true)

@@ -12,7 +12,8 @@ class LiveHistory(saved: String = "") {
     }.take(100).toList()
         private set
     private var last = events.firstOrNull()?.time ?: 0L
-    private var mode = ""
+    // Al reabrir la app se conserva el episodio reciente aunque cambie el sonido.
+    private var mode = if (events.firstOrNull()?.isProximityAlarm() == true) "ALERTA" else ""
 
     fun encode() = events.joinToString("\n") { "${it.time}|${it.type}|${it.distance ?: ""}|${it.angle}" }
 
@@ -36,3 +37,5 @@ class LiveHistory(saved: String = "") {
         return true
     }
 }
+
+fun TowerEvent.isProximityAlarm() = type == "ALARMA_SONORA" || type == "ALARMA_SILENCIOSA"

@@ -15,6 +15,19 @@ class TowerAppTest {
     private fun tab(text: String) { rule.onNode(hasText(text) and hasClickAction()).performClick() }
     private fun demo() = click("Vista previa sin conexión")
 
+    @Test fun alarmPostsOneNotificationWhenAllowed() {
+        val manager = rule.activity.getSystemService(android.app.NotificationManager::class.java)!!
+        org.junit.Assume.assumeTrue(manager.areNotificationsEnabled())
+        demo()
+        click("Simular objeto a 22 cm")
+        rule.waitUntil(15000) { manager.activeNotifications.any {
+            it.notification.extras.getString(android.app.Notification.EXTRA_TITLE)?.contains("Alerta de proximidad") == true
+        } }
+        org.junit.Assert.assertEquals(1, manager.activeNotifications.size)
+        org.junit.Assert.assertTrue(manager.activeNotifications.first().notification.extras
+            .getString(android.app.Notification.EXTRA_TEXT).orEmpty().contains("22 cm"))
+    }
+
     @Test fun controlSimulatesRepliesAndTimeout() {
         demo(); tab("Control")
         click("Silenciar")
