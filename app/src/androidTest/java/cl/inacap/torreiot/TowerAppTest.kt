@@ -15,6 +15,24 @@ class TowerAppTest {
     private fun tab(text: String) { rule.onNode(hasText(text) and hasClickAction()).performClick() }
     private fun demo() = click("Vista previa sin conexión")
 
+    @Test fun controlSimulatesRepliesAndTimeout() {
+        demo(); tab("Control")
+        click("Silenciar")
+        rule.waitUntil(5000) { rule.onAllNodesWithText("Sonido silenciado").fetchSemanticsNodes().isNotEmpty() }
+        click("Reactivar")
+        rule.waitUntil(5000) { rule.onAllNodesWithText("Sonido habilitado").fetchSemanticsNodes().isNotEmpty() }
+        click("Desactivar vigilancia")
+        rule.waitUntil(5000) { rule.onAllNodesWithText("Vigilancia detenida").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(isToggleable()).performScrollTo().performClick()
+        click("Activar vigilancia")
+        rule.onNodeWithText("Pendiente de confirmación").assertExists()
+        rule.waitUntil(15000) { rule.onAllNodesWithText("Vencida · sin confirmación").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithText("Vigilancia detenida").assertExists()
+        tab("Historial"); click("Órdenes")
+        rule.onAllNodesWithText("Confirmada").assertCountEquals(3)
+        rule.onNodeWithText("Vencida · sin confirmación").assertExists()
+    }
+
     // Capturas de las vistas reales para revisar distribución y legibilidad tras cambios de diseño.
     private fun capture(name: String) {
         rule.waitForIdle()

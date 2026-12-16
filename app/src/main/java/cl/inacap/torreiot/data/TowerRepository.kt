@@ -50,7 +50,64 @@ class TowerRepository(context: Context) {
     // Control del temporizador y de la orden pendiente, con su hora y tipo.
     private var active = false
     private var pendingSince = 0L
-    private var pendingKind = ""
+    private var espSource = false
+    private var clockReady = false
+    private var requests = emptyList<TowerOrder>()
+    private var replies = emptyMap<String, Map<*, *>>()
+    private var sending: TowerOrder? = null
+    private var failed: TowerOrder? = null
+    private var simulated = emptyList<TowerOrder>()
+    var muted = false
+        private set
+    var noReply = false
+        private set
+    fun simulateTimeout() { if (demo) { noReply = !noReply; onChange?.invoke() } }
+
+    // Solo se controla una torre física con telemetría reciente, nunca la muestra del laboratorio.
+    fun canSend() = demo || (clockReady && espSource && laboratory?.live == true && isFresh())
+    fun orders(): List<TowerOrder> {
+        val time = now()
+        val list = if (demo) simulated else (listOfNotNull(sending, failed) + requests)
+            .distinctBy { it.id }.sortedByDescending { it.at }
+        return list.take(50).map { it.resolve(replies[it.id], time) }
+    }
+
+    fun send(action: TowerAction) {
+        if (!canSend() || pendingId != null || orders().any { it.busy }) return
+        if (demo) {
+            val request = TowerOrder(UUID.randomUUID().toString(), action, now())
+            val simulateLoss = noReply
+            simulated = (listOf(request) + simulated).take(50)
+            onChange?.invoke()
+            if (simulateLoss) return
+            val session = commandGeneration
+            handler.postDelayed({
+                if (commandGeneration != session || !demo || now() > request.expiresAt) return@postDelayed
+                when (action) {
+                    TowerAction.START, TowerAction.STOP -> command("armed", action == TowerAction.START)
+                    TowerAction.MUTE, TowerAction.UNMUTE -> {
+                        muted = action == TowerAction.MUTE
+                        state = state.copy(sounding = !muted && state.mode == "ALARMA")
+                    }
+                }
+                simulated = simulated.map { if (it.id == request.id) it.copy(status = OrderStatus.APPLIED) else it }
+                onChange?.invoke()
+            }, 900)
+            return
+        }
+        val ref = root?.child("commands")?.push() ?: return
+        val order = TowerOrder(ref.key ?: return, action, now(), OrderStatus.SENDING)
+        val session = commandGeneration
+        sending = order
+        onChange?.invoke()
+        // La fecha límite es fija para que una reconexión no renueve una orden antigua.
+        ref.setValue(order.payload()).addOnCompleteListener { task ->
+            if (session != commandGeneration || sending?.id != order.id) return@addOnCompleteListener
+            sending = null
+            if (!task.isSuccessful) failed = order.copy(status = OrderStatus.FAILED)
+            onChange?.invoke()
+        }
+    }
     // Distingue conexiones para ignorar fallos tardíos de órdenes de una conexión anterior.
     private var commandGeneration = 0
     var simulator = false
@@ -119,7 +176,7 @@ class TowerRepository(context: Context) {
         when {
             distance <= state.threshold && mode == "VIGILANDO" -> mode = "CONFIRMANDO"
             distance <= state.threshold && mode == "CONFIRMANDO" -> {
-                mode = "ALARMA"; sounding = true; alarmTicks = 0
+                mode = "ALARMA"; sounding = !muted; alarmTicks = 0
                 addEvent("ALARMA_SONORA", distance, angle, now)
             }
             mode == "CONFIRMANDO" -> mode = "VIGILANDO"
@@ -221,10 +278,24 @@ class TowerRepository(context: Context) {
                     state = state.copy(events = history.events)
                     // Observa la conexión del celular con Firebase, por separado de la telemetría del equipo.
                     subscribe(database.getReference(".info/serverTimeOffset")) {
+                        clockReady = it.value is Number
                         serverOffset = (it.value as? Number)?.toLong() ?: 0L
                     }
                     subscribe(database.getReference(".info/connected")) { connected = it.getValue(Boolean::class.java) == true }
                     // La telemetría contiene las lecturas y el estado comunicado por el equipo.
+                    // Se ignoran las órdenes anteriores del simulador que usaban otro formato.
+                    subscribe(root!!.child("commands").orderByKey().limitToLast(50)) { snapshot ->
+                        requests = snapshot.children.mapNotNull { entry ->
+                            val values = entry.value as? Map<*, *> ?: return@mapNotNull null
+                            TowerOrder.parse(entry.key.orEmpty(), values)
+                        }
+                    }
+                    subscribe(root!!.child("acks").orderByKey().limitToLast(50)) { snapshot ->
+                        replies = snapshot.children.mapNotNull { entry ->
+                            val values = entry.value as? Map<*, *> ?: return@mapNotNull null
+                            entry.key.orEmpty() to values
+                        }.toMap()
+                    }
                     var fallback: DataSnapshot? = null
                     var hasLive = false
                     subscribe(root!!.child("telemetry")) {
@@ -278,6 +349,7 @@ class TowerRepository(context: Context) {
     // Convierte los datos recibidos al modelo de la app y descarta distancias fuera de 2 a 400 cm.
     private fun readTelemetry(s: DataSnapshot) {
         val reading = (s.value as? Map<*, *>)?.let { LaboratoryReading.parse(it, auth?.currentUser?.uid.orEmpty()) }
+        espSource = s.key == "live" && s.child("publisher").value == "esp32_uart"
         val prior = laboratory
         laboratory = reading?.takeIf { it.live == (s.key == "live") }
         source = if (s.key == "live") "hardware" else "laboratory"
@@ -296,7 +368,7 @@ class TowerRepository(context: Context) {
         message = if (reading.live) "Torre física · Firebase" else "Datos estáticos de laboratorio · Solo lectura desde Firebase"
     }
 
-    // Única escritura autorizada desde Android: una copia personal identificada como registro,
+    // Guarda una copia personal identificada como registro,
     // separada de telemetry y del historial de muestras del laboratorio.
     fun saveRecord() {
         val reading = laboratory ?: return
@@ -343,6 +415,9 @@ class TowerRepository(context: Context) {
     // Retira escuchadores, cancela la espera de órdenes y elimina la sesión de Firebase.
     private fun detach() {
         commandGeneration++
+        espSource = false; clockReady = false; sending = null; failed = null
+        simulated = emptyList(); requests = emptyList(); replies = emptyMap()
+        muted = false; noReply = false
         laboratory = null; appReceivedAt = 0
         phoneLink?.close(); phoneLink = null; simulator = false
         sessionEmail = ""; source = "local"; serverOffset = 0

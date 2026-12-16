@@ -1,6 +1,5 @@
 package cl.inacap.torreiot.ui
 
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -92,8 +91,7 @@ fun TowerApp(viewModel: TowerViewModel) {
                             else -> when (state.tab) {
                                 "Inicio" -> Dashboard(state, viewModel)
                                 "Barrido" -> Scan(state)
-                                "Historial" -> if (state.source == "hardware") History(state.tower.events, true)
-                                    else History((state.tower.events + state.tower.samples).sortedByDescending { it.time })
+                                "Historial" -> ActivityLog(state)
                                 "Control" -> Controls(state, viewModel)
                             }
                         }
@@ -129,13 +127,13 @@ private fun Radar(tower: TowerState, staticReading: Boolean = false) {
 @Composable
 private fun Welcome(vm: TowerViewModel) {
     Text("El estado de tu prototipo, a mano.", style = MaterialTheme.typography.headlineLarge)
-    Text("Consulta las muestras de proximidad y el historial del laboratorio desde el celular.")
+    Text("Consulta la distancia, revisa las alertas y controla la vigilancia de tu torre.")
     val preview = remember { TowerState(angle = 65,
         points = listOf(ScanPoint(65, 150, System.currentTimeMillis()))) }
     Panel { Radar(preview); Text("Vista previa del barrido") }
     Action("Vista previa sin conexión", action = vm::demo)
     Action("Iniciar sesión", action = vm::showConnection)
-    Text("La vista previa no envía datos. Inicia sesión para leer las lecturas desde Firebase.")
+    Text("Prueba los controles sin conexión o inicia sesión para consultar tu torre.")
 }
 
 // Las lecturas antiguas no se presentan como mediciones actuales.
@@ -195,7 +193,7 @@ private fun Dashboard(s: TowerUiState, vm: TowerViewModel) {
 
 @Composable
 private fun CommandButtons(s: TowerUiState, vm: TowerViewModel) {
-    val enabled = s.fresh && !s.pending
+    val enabled = s.fresh && !s.pending && s.orders.none { it.busy }
     Action(if (s.tower.armed) "Desactivar vigilancia" else "Activar vigilancia", enabled, vm::toggleArmed)
     Action("Silenciar aviso actual", enabled && s.tower.sounding, vm::silence)
 }
@@ -260,7 +258,74 @@ private fun History(events: List<TowerEvent>, live: Boolean = false) {
 
 // El borrador del umbral es estado local; su aplicación depende de la confirmación del equipo.
 @Composable
+private fun OrderCard(order: TowerOrder, demo: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(time(order.at) + if (demo) " · Simulación" else " · Firebase", style = MaterialTheme.typography.labelMedium)
+        Text(order.action.label, fontWeight = FontWeight.Bold)
+        Text(order.status.label, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun ActivityLog(s: TowerUiState) {
+    var ordersOnly by rememberSaveable { mutableStateOf(false) }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        FilterChip(!ordersOnly, { ordersOnly = false }, { Text("Eventos") })
+        FilterChip(ordersOnly, { ordersOnly = true }, { Text("Órdenes") })
+    }
+    if (ordersOnly) {
+        Text(if (s.demo) "Simulación local · esta sesión" else "Órdenes recientes de la torre", fontWeight = FontWeight.Bold)
+        if (s.orders.isEmpty()) Text("Todavía no hay órdenes. Puedes enviarlas desde Control.")
+        s.orders.forEach { order -> Panel { OrderCard(order, s.demo) } }
+    } else if (s.source == "hardware") History(s.tower.events, true)
+    else History((s.tower.events + s.tower.samples).sortedByDescending { it.time })
+}
+
+@Composable
 private fun Controls(s: TowerUiState, vm: TowerViewModel) {
+    val busy = s.orders.any { it.busy }
+    val enabled = s.canSend && !busy && !s.pending
+    Panel {
+        Text(if (s.demo) "Control simulado" else "Control de la torre",
+            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(when {
+            s.demo -> "Prueba local · sin envío a Firebase"
+            !s.connected -> "Firebase sin conexión"
+            !s.canSend -> "Firebase conectado · esperando datos recientes del ESP32"
+            else -> "Firebase conectado · ESP32 con datos recientes"
+        }, style = MaterialTheme.typography.bodyMedium)
+        if (s.canSend) Text(if (s.tower.armed) "Vigilancia activa" else "Vigilancia detenida",
+            fontWeight = FontWeight.SemiBold)
+        val next = if (s.tower.armed) TowerAction.STOP else TowerAction.START
+        Action(next.label, enabled) { vm.send(next) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(TowerAction.MUTE, TowerAction.UNMUTE).forEach { action ->
+                OutlinedButton(onClick = { vm.send(action) }, modifier = Modifier.weight(1f),
+                    enabled = enabled && (!s.demo || s.muted != (action == TowerAction.MUTE)),
+                    shape = RoundedCornerShape(10.dp)) {
+                    Text(if (action == TowerAction.MUTE) "Silenciar" else "Reactivar")
+                }
+            }
+        }
+        Text(if (s.demo) {
+            if (s.muted) "Sonido silenciado" else "Sonido habilitado"
+        } else "Silenciar y reactivar afectan al sonido de la alarma. La torre debe confirmar cada orden.",
+            style = MaterialTheme.typography.bodySmall)
+        if (s.demo) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Simular falta de respuesta", modifier = Modifier.weight(1f))
+            Switch(s.noReply, { vm.simulateTimeout() }, enabled = !busy)
+        }
+        if (busy || s.noReply) Text("La orden vence en 10 segundos si no llega una confirmación.",
+            style = MaterialTheme.typography.bodySmall)
+    }
+    s.orders.firstOrNull()?.let { order ->
+        Panel {
+            Text("Última orden", style = MaterialTheme.typography.titleMedium)
+            OrderCard(order, s.demo)
+            if (order.status == OrderStatus.FAILED) Text("Revisa los permisos de escritura en commands.")
+            if (order.status == OrderStatus.EXPIRED) Text("Comprueba el estado de la torre antes de repetir la orden.")
+        }
+    }
     if (!s.demo) {
         LaboratoryInfo(s, vm)
         Panel {
@@ -272,17 +337,6 @@ private fun Controls(s: TowerUiState, vm: TowerViewModel) {
         Action("Configurar conexión", action = vm::showConnection)
         OutlinedButton(onClick = vm::logout, modifier = Modifier.fillMaxWidth()) { Text("Cerrar sesión") }
         return
-    }
-    Panel {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Vigilancia", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text(if(s.tower.armed) "Monitoreo activado" else "Monitoreo pausado", style = MaterialTheme.typography.bodySmall)
-            }
-            Switch(checked = s.tower.armed, onCheckedChange = { vm.toggleArmed() }, enabled = s.fresh && !s.pending,
-                modifier = Modifier.semantics { contentDescription = "Activar o desactivar vigilancia" })
-        }
-        Action("Silenciar aviso actual", s.fresh && !s.pending && s.tower.sounding, vm::silence)
     }
     var threshold by rememberSaveable { mutableStateOf(s.tower.threshold.toString()) }
     var invalid by rememberSaveable { mutableStateOf(false) }
@@ -305,22 +359,6 @@ private fun Controls(s: TowerUiState, vm: TowerViewModel) {
         }
     }
     Text(s.message)
-    if (!s.demo) Panel {
-        Text("Modo de operación", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text("Sesión: ${s.email}", style = MaterialTheme.typography.bodySmall)
-        Text(if (s.simulator) "Este celular envía lecturas simuladas. Mantén la app abierta."
-            else "Este celular monitorea y controla la torre asociada a la cuenta.")
-        // Las opciones cambian el mismo modo del repositorio; no crean otra conexión.
-        listOf(true to "Torre simulada", false to "Monitor").forEach { (emitter, label) ->
-            Row(Modifier.fillMaxWidth().then(Modifier.selectable(selected = s.simulator == emitter,
-                enabled = !s.pending, role = androidx.compose.ui.semantics.Role.RadioButton,
-                onClick = { if(s.simulator != emitter) vm.toggleSimulator() })),
-                verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = s.simulator == emitter, onClick = null, enabled = !s.pending)
-                Text(label, modifier = Modifier.padding(start=12.dp))
-            }
-        }
-    }
     Action("Configurar conexión", action = vm::showConnection)
     OutlinedButton(onClick = vm::logout, modifier = Modifier.fillMaxWidth().heightIn(min=48.dp),
         shape = RoundedCornerShape(10.dp)) { Text("Cerrar sesión") }
@@ -331,7 +369,7 @@ private fun Controls(s: TowerUiState, vm: TowerViewModel) {
 private fun LaboratoryInfo(s: TowerUiState, vm: TowerViewModel) {
     Panel {
         Text(if(s.laboratory?.live == true) "Torre física · Firebase" else "Datos de prueba de Firebase", fontWeight = FontWeight.Bold)
-        Text(if(s.connected) "Conectado a Firebase · Solo lectura" else "Sin conexión a Firebase",
+        Text(if(s.connected) "Conectado a Firebase · Lecturas del sensor" else "Sin conexión a Firebase",
             style = MaterialTheme.typography.bodyMedium)
         s.laboratory?.let {
             Text("Sensor: ${it.sensorId}")

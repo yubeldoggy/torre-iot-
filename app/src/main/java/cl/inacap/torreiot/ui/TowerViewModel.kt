@@ -3,13 +3,15 @@ package cl.inacap.torreiot.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import cl.inacap.torreiot.data.TowerRepository
-import cl.inacap.torreiot.model.TowerState
+import cl.inacap.torreiot.model.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
 // Estado de presentación: lecturas del equipo y estado de navegación y controles.
 data class TowerUiState(
+    val orders: List<TowerOrder> = emptyList(), val canSend: Boolean = false,
+    val muted: Boolean = false, val noReply: Boolean = false,
     val laboratory: cl.inacap.torreiot.model.LaboratoryReading? = null, val appReceivedAt: Long = 0, val connected: Boolean = false,
     val simulator: Boolean = false, val source: String = "local", val email: String = "",
     val tower: TowerState = TowerState(), val demo: Boolean = true,
@@ -28,12 +30,15 @@ class TowerViewModel(application: Application) : AndroidViewModel(application) {
 
     // StateFlow publica una instantánea inmutable y Compose actualiza las vistas.
     private fun refresh() {
-        mutableState.update { it.copy(tower = repository.state, demo = repository.demo,
+        mutableState.update { it.copy(orders = repository.orders(), canSend = repository.canSend(),
+            muted = repository.muted, noReply = repository.noReply, tower = repository.state, demo = repository.demo,
             laboratory = repository.laboratory, appReceivedAt = repository.appReceivedAt, connected = repository.connected,
             simulator = repository.simulator, source = repository.source, email = repository.sessionEmail,
             fresh = repository.isFresh(), pending = repository.pendingId != null,
             message = repository.message) }
     }
+    fun send(action: TowerAction) = repository.send(action)
+    fun simulateTimeout() = repository.simulateTimeout()
     fun saveRecord() = repository.saveRecord()
     fun toggleSimulator() {
         repository.setSimulator(!repository.simulator)

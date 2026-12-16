@@ -1,0 +1,146 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "users": {
+      "$uid": {
+        "devices": {
+          "$device": {
+            ".read": "auth != null && auth.uid === $uid",
+            "telemetry": {
+              ".write": false
+            },
+            "samples": {
+              ".write": false,
+              ".indexOn": [
+                "measuredAt"
+              ]
+            },
+            "events": {
+              ".write": false,
+              ".indexOn": [
+                "timestamp"
+              ]
+            },
+            "records": {
+              ".indexOn": [
+                "createdAt"
+              ],
+              "$record": {
+                ".write": "auth != null && auth.uid === $uid && !data.exists() && newData.exists()",
+                ".validate": "newData.hasChildren(['sensorId','distanceCm','angle','measuredAt','receivedAt','createdAt','source'])",
+                "sensorId": {
+                  ".validate": "newData.isString() && newData.val().length > 0 && newData.val().length <= 64"
+                },
+                "distanceCm": {
+                  ".validate": "newData.isNumber() && (newData.val() === -1 || (newData.val() >= 2 && newData.val() <= 400))"
+                },
+                "angle": {
+                  ".validate": "newData.isNumber() && newData.val() >= 15 && newData.val() <= 165"
+                },
+                "measuredAt": {
+                  ".validate": "newData.isNumber() && newData.val() > 0"
+                },
+                "receivedAt": {
+                  ".validate": "newData.isNumber() && newData.val() >= newData.parent().child('measuredAt').val()"
+                },
+                "createdAt": {
+                  ".validate": "newData.isNumber() && newData.val() >= now - 10000 && newData.val() <= now + 1000"
+                },
+                "source": {
+                  ".validate": "newData.val() === 'laboratory'"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            },
+            "live": {
+              ".write": "auth != null && auth.uid !== $uid && auth.uid === data.parent().child('publisherUid').val() && $device === 'torre01' && newData.exists()",
+              "source": {
+                ".validate": "newData.val() === 'hardware'"
+              },
+              "publisher": {
+                ".validate": "newData.val() === 'esp32_uart' || newData.val() === 'pc_usb'"
+              },
+              "sensorId": {
+                ".validate": "newData.val() === 'HCSR04_01'"
+              },
+              "angle": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= 0 && newData.val() <= 180"
+              },
+              "distanceCm": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && (newData.val() === -1 || (newData.val() >= 2 && newData.val() <= 400))"
+              },
+              "thresholdCm": {
+                ".validate": "newData.val() === 20"
+              },
+              "armed": {
+                ".validate": "newData.isBoolean()"
+              },
+              "sounding": {
+                ".validate": "newData.isBoolean()"
+              },
+              "state": {
+                ".validate": "newData.val() === 'NORMAL' || newData.val() === 'ALERTA' || newData.val() === 'PRECAUCION' || newData.val() === 'DETENIDO' || newData.val() === 'FALLO_POSICION' || newData.val() === 'RECUPERANDO' || newData.val() === 'SIN_MEDICION' || newData.val() === 'INICIANDO'"
+              },
+              "measuredAt": {
+                ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() >= now - 15000 && newData.val() <= now + 5000"
+              },
+              "receivedAt": {
+                ".validate": "newData.isNumber() && newData.val() === now"
+              },
+              ".validate": "newData.hasChildren(['source','publisher','sensorId','angle','distanceCm','thresholdCm','armed','sounding','state','measuredAt','receivedAt']) && (!data.exists() || newData.child('measuredAt').val() > data.child('measuredAt').val())",
+              "$other": {
+                ".validate": false
+              }
+            },
+            "commands": {
+              ".read": "auth != null && $device === 'torre01' && auth.uid !== $uid && auth.uid === data.parent().child('publisherUid').val()",
+              ".indexOn": [
+                "createdAt"
+              ],
+              "$id": {
+                ".write": "auth != null && auth.uid === $uid && $device === 'torre01' && $id.matches(/^[-_a-zA-Z0-9]{20}$/) && data.parent().parent().child('publisherUid').isString() && data.parent().parent().child('live').child('publisher').val() === 'esp32_uart' && data.parent().parent().child('live').child('receivedAt').val() >= now - 15000 && !data.exists() && newData.exists()",
+                ".validate": "newData.hasChildren(['type','createdAt','expiresAt'])",
+                "type": {
+                  ".validate": "newData.val() === 'START' || newData.val() === 'STOP' || newData.val() === 'MUTE' || newData.val() === 'UNMUTE'"
+                },
+                "createdAt": {
+                  ".validate": "newData.isNumber() && newData.val() % 1 === 0 && newData.val() > now - 10000 && newData.val() <= now + 1000"
+                },
+                "expiresAt": {
+                  ".validate": "newData.isNumber() && newData.val() === newData.parent().child('createdAt').val() + 10000 && newData.val() > now"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            },
+            "acks": {
+              "$id": {
+                ".write": "auth != null && $device === 'torre01' && auth.uid !== $uid && auth.uid === data.parent().parent().child('publisherUid').val() && !data.exists() && newData.exists() && data.parent().parent().child('commands').child($id).child('expiresAt').val() >= now",
+                ".validate": "newData.hasChildren(['commandId','type','status','appliedAt'])",
+                "commandId": {
+                  ".validate": "newData.val() === $id"
+                },
+                "type": {
+                  ".validate": "(newData.val() === 'START' || newData.val() === 'STOP' || newData.val() === 'MUTE' || newData.val() === 'UNMUTE') && newData.val() === data.parent().parent().parent().child('commands').child($id).child('type').val()"
+                },
+                "status": {
+                  ".validate": "newData.val() === 'APPLIED' || newData.val() === 'REJECTED'"
+                },
+                "appliedAt": {
+                  ".validate": "newData.isNumber() && newData.val() === now && newData.val() >= data.parent().parent().parent().child('commands').child($id).child('createdAt').val()"
+                },
+                "$other": {
+                  ".validate": false
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
